@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Bola pantul: Extreme</title>
+    <style>
+        :root { --neon-blue: #00f3ff; --neon-pink: #ff00ff; --gold: #ffcc00; --green: #00ff88; }
+        body { margin: 0; background: #050505; color: white; font-family: 'Courier New', Courier, monospace; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; overflow: hidden; }
+        .header { text-align: center; margin-bottom: 10px; }
+        h1 { margin: 0; letter-spacing: 5px; text-shadow: 0 0 15px var(--neon-blue); color: var(--neon-blue); }
+        #game-container { position: relative; border: 3px solid var(--neon-blue); box-shadow: 0 0 30px rgba(0, 243, 255, 0.3); }
+        canvas { display: block; background: #000; cursor: crosshair; }
+        .ui-overlay { position: absolute; top: 10px; left: 10px; font-size: 18px; text-shadow: 2px 2px 4px black; }
+        .legend { margin-top: 10px; font-size: 14px; color: #aaa; }
+        .yellow { color: var(--gold); } .green { color: var(--green); }
+    </style>
+</head>
+<body>
+
+    <div class="header">
+        <h1>Bola Pantul</h1>
+        <p class="legend">
+            <span class="yellow">● Kuning: Multi-Ball</span> | 
+            <span class="green">● Hijau: Expand Paddle</span>
+        </p>
+    </div>
+
+    <div id="game-container">
+        <div class="ui-overlay">
+            SKOR: <span id="score">0</span> | NYAWA: <span id="lives">3</span>
+        </div>
+        <canvas id="gameCanvas" width="600" height="400"></canvas>
+    </div>
+
+    <script>
+        const canvas = document.getElementById("gameCanvas");
+        const ctx = canvas.getContext("2d");
+        const scoreEl = document.getElementById("score");
+        const livesEl = document.getElementById("lives");
+
+        let score = 0;
+        let lives = 3;
+        let gameActive = true;
+        let particles = [];
+
+        const paddle = { w: 100, h: 12, x: 250, color: "#00f3ff", targetW: 100 };
+        let balls = [{ x: 300, y: 200, dx: 4, dy: -4, speed: 4, radius: 8 }];
+        let obstacles = [];
+        let buffs = [];
+
+        // Kontrol Mouse
+        canvas.addEventListener("mousemove", (e) => {
+            const rect = canvas.getBoundingClientRect();
+            paddle.x = e.clientX - rect.left - paddle.w / 2;
+        });
+
+        // Partikel Efek
+        function createParticles(x, y, color) {
+            for (let i = 0; i < 8; i++) {
+                particles.push({
+                    x, y,
+                    dx: (Math.random() - 0.5) * 6,
+                    dy: (Math.random() - 0.5) * 6,
+                    life: 1.0,
+                    color
+                });
+            }
+        }
+
+        function spawnObstacle() {
+            if (!gameActive) return;
+            obstacles.push({ x: Math.random() * 560, y: -20, size: 25, speed: 1.5 + Math.random() * 2 });
+            setTimeout(spawnObstacle, Math.max(700, 3000 - score * 2));
+        }
+
+        function spawnBuff() {
+            if (!gameActive) return;
+            // Tipe: 1 = Kuning (Multi), 2 = Hijau (Wide)
+            const type = Math.random() > 0.5 ? 1 : 2;
+            buffs.push({ x: Math.random() * 580, y: -20, radius: 12, speed: 2, type });
+            setTimeout(spawnBuff, 8000 + Math.random() * 7000);
+        }
+
+        function update() {
+            if (!gameActive) return;
+            ctx.fillStyle = "rgba(0, 0, 0, 0.3)"; // Efek trail (jejak)
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Smooth Resize Paddle
+            paddle.w += (paddle.targetW - paddle.w) * 0.1;
+
+            // Update Partikel
+            particles.forEach((p, i) => {
+                p.x += p.dx; p.y += p.dy; p.life -= 0.02;
+                if (p.life <= 0) particles.splice(i, 1);
+                ctx.fillStyle = `rgba(${p.color === 'pink' ? '255,0,255' : '255,255,255'}, ${p.life})`;
+                ctx.fillRect(p.x, p.y, 3, 3);
+            });
+
+            // Update Bola
+            balls.forEach((ball, bIndex) => {
+                ball.x += ball.dx;
+                ball.y += ball.dy;
+
+                if (ball.x + ball.radius > canvas.width || ball.x - ball.radius < 0) ball.dx *= -1;
+                if (ball.y - ball.radius < 0) ball.dy *= -1;
+
+                // Pantulan Paddle (Logika Diperbaiki)
+                if (ball.y + ball.radius > canvas.height - 20 && ball.y < canvas.height - 10 &&
+                    ball.x > paddle.x && ball.x < paddle.x + paddle.w) {
+                    ball.dy = -Math.abs(ball.speed);
+                    // Pantulan miring tergantung posisi kena paddle
+                    let hitPoint = (ball.x - (paddle.x + paddle.w/2)) / (paddle.w/2);
+                    ball.dx = hitPoint * ball.speed;
+                    score += 2;
+                    scoreEl.innerText = score;
+                }
+
+                ctx.beginPath();
+                ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
+                ctx.fillStyle = "white";
+                ctx.shadowBlur = 10; ctx.shadowColor = "white";
+                ctx.fill();
+                ctx.shadowBlur = 0;
+
+                if (ball.y > canvas.height) {
+                    balls.splice(bIndex, 1);
+                    if (balls.length === 0) {
+                        lives--;
+                        livesEl.innerText = lives;
+                        paddle.targetW = 100; // Reset paddle size
+                        if (lives > 0) balls.push({ x: 300, y: 200, dx: 4, dy: -4, speed: 4, radius: 8 });
+                        else gameOver();
+                    }
+                }
+            });
+
+            // Update Obstacles (Musuh Pink)
+            obstacles.forEach((obs, oIndex) => {
+                obs.y += obs.speed;
+                ctx.strokeStyle = "#ff00ff";
+                ctx.lineWidth = 2;
+                ctx.strokeRect(obs.x, obs.y, obs.size, obs.size);
+
+                balls.forEach(ball => {
+                    if (ball.x > obs.x && ball.x < obs.x + obs.size && ball.y > obs.y && ball.y < obs.y + obs.size) {
+                        createParticles(obs.x + obs.size/2, obs.y + obs.size/2, 'pink');
+                        ball.dy *= -1;
+                        obstacles.splice(oIndex, 1);
+                        score += 10;
+                    }
+                });
+                if (obs.y > canvas.height) obstacles.splice(oIndex, 1);
+            });
+
+            // Update Buffs
+            buffs.forEach((buff, fIndex) => {
+                buff.y += buff.speed;
+                ctx.beginPath();
+                ctx.arc(buff.x, buff.y, buff.radius, 0, Math.PI * 2);
+                ctx.fillStyle = buff.type === 1 ? "#ffcc00" : "#00ff88";
+                ctx.fill();
+
+                if (buff.y + buff.radius > canvas.height - 20 && buff.x > paddle.x && buff.x < paddle.x + paddle.w) {
+                    if (buff.type === 1) duplicateBalls();
+                    else expandPaddle();
+                    
+                    createParticles(buff.x, buff.y, 'white');
+                    buffs.splice(fIndex, 1);
+                }
+                if (buff.y > canvas.height) buffs.splice(fIndex, 1);
+            });
+
+            // Draw Paddle
+            ctx.fillStyle = paddle.color;
+            ctx.shadowBlur = 15; ctx.shadowColor = paddle.color;
+            ctx.fillRect(paddle.x, canvas.height - 20, paddle.w, paddle.h);
+            ctx.shadowBlur = 0;
+
+            requestAnimationFrame(update);
+        }
+
+        function duplicateBalls() {
+            const currentCount = balls.length;
+            for (let i = 0; i < currentCount; i++) {
+                if (balls.length < 10) {
+                    const b = balls[i];
+                    balls.push({ x: b.x, y: b.y, dx: -b.dx, dy: b.dy, speed: b.speed, radius: b.radius });
+                }
+            }
+        }
+
+        function expandPaddle() {
+            paddle.targetW = 200;
+            setTimeout(() => { paddle.targetW = 100; }, 7000); // Kembali normal setelah 7 detik
+        }
+
+        function gameOver() {
+            gameActive = false;
+            alert("GAME OVER!\nSkor Akhir: " + score);
+            location.reload();
+        }
+
+        spawnObstacle();
+        spawnBuff();
+        update();
+    </script>
+</body>
+</html>
